@@ -1,6 +1,50 @@
 <h2>Leave Requests</h2>
 
-<!-- TODO (candidate): add the "new request" form here, with validation. -->
+<form class="new-request" [formGroup]="form" (ngSubmit)="submit()" novalidate>
+  <h3>New leave request</h3>
+
+  <div class="field">
+    <label for="employeeId">Employee</label>
+    <select id="employeeId" formControlName="employeeId">
+      <option [ngValue]="null" disabled>Select an employee</option>
+      <option *ngFor="let e of employees()" [ngValue]="e.id">{{ e.name }}</option>
+    </select>
+    <small class="error" *ngIf="showError('employeeId', 'required')">Employee is required.</small>
+    <small class="error" *ngIf="employeesError()">Could not load employees: {{ employeesError() }}</small>
+  </div>
+
+  <div class="field">
+    <label for="type">Leave type</label>
+    <select id="type" formControlName="type">
+      <option [ngValue]="null" disabled>Select a type</option>
+      <option *ngFor="let t of leaveTypes" [ngValue]="t.value">{{ t.label }}</option>
+    </select>
+    <small class="error" *ngIf="showError('type', 'required')">Leave type is required.</small>
+  </div>
+
+  <div class="field">
+    <label for="startDate">Start date</label>
+    <input id="startDate" type="date" formControlName="startDate" />
+    <small class="error" *ngIf="showError('startDate', 'required')">Start date is required.</small>
+  </div>
+
+  <div class="field">
+    <label for="endDate">End date</label>
+    <input id="endDate" type="date" formControlName="endDate" />
+    <small class="error" *ngIf="showError('endDate', 'required')">End date is required.</small>
+    <small class="error" *ngIf="showRangeError">Start date can't be after end date.</small>
+  </div>
+
+  <p class="days" *ngIf="days !== null">
+    This request covers <strong>{{ days }}</strong> {{ days === 1 ? 'day' : 'days' }}.
+  </p>
+
+  <p class="error server-error" role="alert" *ngIf="submitError()">{{ submitError() }}</p>
+
+  <button type="submit" [disabled]="form.invalid || submitting()">
+    {{ submitting() ? 'Submitting...' : 'Submit request' }}
+  </button>
+</form>
 
 <div *ngIf="loading()">Loading...</div>
 

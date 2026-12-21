@@ -28,3 +28,11 @@ export interface LeaveRequest {
   status: LeaveStatus;
   days: number;
 }
+
+// Payload of POST /api/leave-requests. Dates are 'yyyy-MM-dd'.
+export interface CreateLeaveRequest {
+  employeeId: number;
+  type: LeaveType;
+  startDate: string;
+  endDate: string;
+}
