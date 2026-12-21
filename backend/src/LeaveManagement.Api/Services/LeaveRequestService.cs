@@ -7,6 +7,7 @@ namespace LeaveManagement.Api.Services;
 public interface ILeaveRequestService
 {
     List<LeaveRequestDto> GetAll();
+    List<LeaveRequestDto> Search(string? name);
     ServiceResult<LeaveRequestDto> Create(CreateLeaveRequestDto dto);
 }
 
@@ -21,8 +22,28 @@ public class LeaveRequestService : ILeaveRequestService
 
     public List<LeaveRequestDto> GetAll()
     {
-        return _db.LeaveRequests
-            .AsNoTracking()
+        return ProjectToDtos(_db.LeaveRequests.AsNoTracking());
+    }
+
+    // Finds requests whose employee name contains the given text.
+    // An empty or whitespace-only name means "no filter" and returns everything, like GetAll.
+    // The name is only ever used as a LINQ argument, so EF Core sends it as a query parameter.
+    public List<LeaveRequestDto> Search(string? name)
+    {
+        var query = _db.LeaveRequests.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            var term = name.Trim();
+            query = query.Where(r => r.Employee != null && r.Employee.Name.Contains(term));
+        }
+
+        return ProjectToDtos(query);
+    }
+
+    private static List<LeaveRequestDto> ProjectToDtos(IQueryable<LeaveRequest> query)
+    {
+        return query
             .OrderByDescending(r => r.StartDate)
             .Select(r => new LeaveRequestDto
             {

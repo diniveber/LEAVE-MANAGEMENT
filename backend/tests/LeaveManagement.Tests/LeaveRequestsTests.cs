@@ -223,4 +223,59 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         Assert.Equal(new DateTime(2026, 6, 1), all[0].StartDate);
         Assert.All(all, r => Assert.Equal("Test Emp", r.Employee!.Name));
     }
+
+    // Seeds two employees with one request each and returns the service under test.
+    private static LeaveRequestService SeedForSearch(Api.Data.LeaveDbContext db)
+    {
+        var dana = new Employee { Name = "Dana Levi", AnnualQuota = 20 };
+        var omer = new Employee { Name = "Omer Cohen", AnnualQuota = 20 };
+        db.Employees.AddRange(dana, omer);
+        db.SaveChanges();
+        db.LeaveRequests.AddRange(
+            new LeaveRequest { EmployeeId = dana.Id, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 1), Days = 1 },
+            new LeaveRequest { EmployeeId = omer.Id, StartDate = new DateTime(2026, 2, 1), EndDate = new DateTime(2026, 2, 1), Days = 1 });
+        db.SaveChanges();
+        return new LeaveRequestService(db);
+    }
+
+    [Fact]
+    public void Search_MatchesEmployeeNameSubstring_ReturnsSameDtoShapeAsGetAll()
+    {
+        using var db = _database.NewDb();
+        var service = SeedForSearch(db);
+
+        var results = service.Search("Dana");
+
+        var only = Assert.Single(results);
+        Assert.Equal("Dana Levi", only.Employee!.Name);
+        Assert.Equal(1, only.Days);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Search_EmptyName_ReturnsEverything(string? name)
+    {
+        using var db = _database.NewDb();
+        var service = SeedForSearch(db);
+
+        Assert.Equal(2, service.Search(name).Count);
+    }
+
+    [Theory]
+    [InlineData("' OR 1=1 --")]
+    [InlineData("%' OR '1'='1")]
+    [InlineData("'; DROP TABLE \"LeaveRequests\"; --")]
+    public void Search_MaliciousInput_IsTreatedAsLiteralText(string malicious)
+    {
+        using var db = _database.NewDb();
+        var service = SeedForSearch(db);
+
+        var results = service.Search(malicious);
+
+        // The input is just an (unmatched) name: nothing comes back, nothing is dropped.
+        Assert.Empty(results);
+        Assert.Equal(2, db.LeaveRequests.Count());
+    }
 }
