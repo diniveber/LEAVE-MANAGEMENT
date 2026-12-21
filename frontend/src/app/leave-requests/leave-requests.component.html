@@ -46,6 +46,8 @@
   </button>
 </form>
 
+<p class="success" role="status" *ngIf="successMessage() as message">{{ message }}</p>
+
 <div *ngIf="loading()">Loading...</div>
 
 <table *ngIf="!loading()">
@@ -71,7 +73,17 @@
       <td>{{ r.days }}</td>
       <td>{{ statusLabel(r.status) }}</td>
       <td>
-        <button *ngIf="r.status === LeaveStatus.Pending" (click)="approve(r.id)">Approve</button>
+        <button
+          *ngIf="r.status === LeaveStatus.Pending && !staleIds().has(r.id)"
+          [disabled]="approvingIds().has(r.id)"
+          (click)="approve(r.id)"
+        >
+          {{ approvingIds().has(r.id) ? 'Approving…' : 'Approve' }}
+        </button>
+        <span class="error row-error" role="alert" *ngIf="rowErrors()[r.id] as message">
+          {{ message }}
+          <button type="button" class="link" *ngIf="staleIds().has(r.id)" (click)="load()">Refresh list</button>
+        </span>
       </td>
     </tr>
   </tbody>

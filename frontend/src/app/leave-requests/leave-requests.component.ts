@@ -1,5 +1,6 @@
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { finalize } from 'rxjs';
@@ -21,6 +22,8 @@ const STATUS_LABELS: Record<LeaveStatus, string> = {
   [LeaveStatus.Rejected]: 'Rejected'
 };
 
+const SUCCESS_MESSAGE_MS = 3000;
+
 @Component({
   selector: 'app-leave-requests',
   standalone: true,
@@ -40,6 +43,14 @@ export class LeaveRequestsComponent implements OnInit {
   readonly submitError = signal<string | null>(null);
   readonly employeesError = signal<string | null>(null);
 
+  // Per-row approve state, keyed by request id.
+  readonly approvingIds = signal<ReadonlySet<number>>(new Set());
+  readonly rowErrors = signal<Record<number, string>>({});
+  // Rows the server says were already handled (409); they can't be approved from this view any more.
+  readonly staleIds = signal<ReadonlySet<number>>(new Set());
+  readonly successMessage = signal<string | null>(null);
+  private successTimer: ReturnType<typeof setTimeout> | undefined;
+
   readonly leaveTypes = Object.values(LeaveType)
     .filter((v): v is LeaveType => typeof v === 'number')
     .map((value) => ({ value, label: TYPE_LABELS[value] }));
@@ -56,6 +67,10 @@ export class LeaveRequestsComponent implements OnInit {
 
   // Exposed so the template can compare against the enum instead of a magic number.
   protected readonly LeaveStatus = LeaveStatus;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => clearTimeout(this.successTimer));
+  }
 
   ngOnInit(): void {
     this.load();
@@ -119,6 +134,9 @@ export class LeaveRequestsComponent implements OnInit {
   }
 
   load(): void {
+    // A fresh list supersedes any per-row error / stale marker.
+    this.rowErrors.set({});
+    this.staleIds.set(new Set());
     this.loading.set(true);
     this.service
       .getAll()
@@ -129,16 +147,52 @@ export class LeaveRequestsComponent implements OnInit {
       });
   }
 
-  // Wired up by the candidate as part of the assignment.
   approve(id: number): void {
-    // TODO (candidate): call POST /api/leave-requests/{id}/approve
-    // and handle loading / error / success without a generic alert.
+    if (this.approvingIds().has(id)) return;
+
+    this.setApproving(id, true);
+    this.clearRowError(id);
+
     this.service
       .approve(id)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.load();
+      .pipe(
+        finalize(() => this.setApproving(id, false)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: (updated) => {
+          // Patch only this row. The approve response is the full DTO; keep the existing
+          // employee in case a response ever omits it.
+          this.requests.update((list) => list.map((r) => (r.id === id ? { ...r, ...updated } : r)));
+          this.showSuccess(`Request #${id} approved.`);
+        },
+        error: (err) => {
+          this.rowErrors.update((errors) => ({ ...errors, [id]: extractErrorMessage(err) }));
+          // 409: someone else already handled it, so what we show for this row is out of date.
+          if (err instanceof HttpErrorResponse && err.status === 409) {
+            this.staleIds.update((ids) => new Set(ids).add(id));
+          }
+        }
       });
+  }
+
+  private setApproving(id: number, on: boolean): void {
+    this.approvingIds.update((ids) => {
+      const next = new Set(ids);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  private clearRowError(id: number): void {
+    this.rowErrors.update(({ [id]: _removed, ...rest }) => rest);
+  }
+
+  private showSuccess(message: string): void {
+    clearTimeout(this.successTimer);
+    this.successMessage.set(message);
+    this.successTimer = setTimeout(() => this.successMessage.set(null), SUCCESS_MESSAGE_MS);
   }
 
   typeLabel(type: LeaveType): string {

@@ -32,6 +32,31 @@
   margin-top: 4px;
 }
 
+.success {
+  color: #05603a;
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+  border-radius: 4px;
+  padding: 6px 12px;
+  max-width: 420px;
+}
+
+.row-error {
+  margin-left: 8px;
+}
+
+button.link {
+  background: none;
+  color: #186faf;
+  padding: 0;
+  margin-left: 4px;
+  text-decoration: underline;
+}
+
+button.link:hover {
+  background: none;
+}
+
 .days {
   margin: 0 0 12px;
 }
