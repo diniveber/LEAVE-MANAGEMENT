@@ -55,15 +55,17 @@ public class LeaveRequestsController : ControllerBase
 
         var days = (dto.EndDate - dto.StartDate).Days + 1;
 
-        // How many vacation days has the employee already used this year?
+        // How many vacation days has the employee already used or reserved this year?
+        // Approved and pending requests both count; only the year of the new request's start date.
         var used = _db.LeaveRequests
             .Where(r => r.EmployeeId == dto.EmployeeId
                         && r.Type == LeaveType.Vacation
-                        && r.Status == LeaveStatus.Approved)
+                        && (r.Status == LeaveStatus.Approved || r.Status == LeaveStatus.Pending)
+                        && r.StartDate.Year == dto.StartDate.Year)
             .Sum(r => r.Days);
 
         // Make sure the request does not exceed the quota.
-        if (dto.Type == LeaveType.Vacation && days > employee.AnnualQuota)
+        if (dto.Type == LeaveType.Vacation && used + days > employee.AnnualQuota)
         {
             return BadRequest("Not enough vacation balance");
         }
