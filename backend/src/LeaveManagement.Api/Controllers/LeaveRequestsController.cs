@@ -36,12 +36,7 @@ public class LeaveRequestsController : ControllerBase
     {
         var result = _service.Create(dto);
 
-        return result.Status switch
-        {
-            ServiceResultStatus.Success => Ok(result.Value),
-            ServiceResultStatus.NotFound => NotFound(result.Error),
-            _ => BadRequest(result.Error)
-        };
+        return result.IsSuccess ? Ok(result.Value) : ToProblem(result);
     }
 
     // POST /api/leave-requests/{id}/approve
@@ -50,12 +45,19 @@ public class LeaveRequestsController : ControllerBase
     {
         var result = await _service.ApproveAsync(id);
 
-        return result.Status switch
+        return result.IsSuccess ? Ok(result.Value) : ToProblem(result);
+    }
+
+    // Maps a failed service result to an RFC 7807 ProblemDetails response.
+    private IActionResult ToProblem<T>(ServiceResult<T> result)
+    {
+        var statusCode = result.Status switch
         {
-            ServiceResultStatus.Success => Ok(result.Value),
-            ServiceResultStatus.NotFound => NotFound(result.Error),
-            ServiceResultStatus.Conflict => Conflict(result.Error),
-            _ => BadRequest(result.Error)
+            ServiceResultStatus.NotFound => StatusCodes.Status404NotFound,
+            ServiceResultStatus.Conflict => StatusCodes.Status409Conflict,
+            _ => StatusCodes.Status400BadRequest
         };
+
+        return Problem(detail: result.Error, statusCode: statusCode);
     }
 }

@@ -20,6 +20,7 @@ builder.Services.AddDbContext<LeaveDbContext>(options =>
 
 builder.Services.AddScoped<ILeaveRequestService, LeaveRequestService>();
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
@@ -39,6 +40,11 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
     LeaveDbContext.Seed(db);
 }
+
+// First in the pipeline so it catches everything below it. Unhandled exceptions become a generic
+// 500 ProblemDetails (no stack trace, no exception message); bodyless 404/405 etc. get one too.
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 app.UseSwagger();
 app.UseSwaggerUI();
