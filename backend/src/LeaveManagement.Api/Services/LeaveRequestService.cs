@@ -1,0 +1,92 @@
+using LeaveManagement.Api.Data;
+using LeaveManagement.Api.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace LeaveManagement.Api.Services;
+
+public interface ILeaveRequestService
+{
+    List<LeaveRequestDto> GetAll();
+    ServiceResult<LeaveRequestDto> Create(CreateLeaveRequestDto dto);
+}
+
+public class LeaveRequestService : ILeaveRequestService
+{
+    private readonly LeaveDbContext _db;
+
+    public LeaveRequestService(LeaveDbContext db)
+    {
+        _db = db;
+    }
+
+    public List<LeaveRequestDto> GetAll()
+    {
+        return _db.LeaveRequests
+            .AsNoTracking()
+            .OrderByDescending(r => r.StartDate)
+            .Select(r => new LeaveRequestDto
+            {
+                Id = r.Id,
+                EmployeeId = r.EmployeeId,
+                Employee = r.Employee == null
+                    ? null
+                    : new EmployeeSummaryDto { Id = r.Employee.Id, Name = r.Employee.Name },
+                Type = r.Type,
+                StartDate = r.StartDate,
+                EndDate = r.EndDate,
+                Status = r.Status,
+                Days = r.Days
+            })
+            .ToList();
+    }
+
+    public ServiceResult<LeaveRequestDto> Create(CreateLeaveRequestDto dto)
+    {
+        if (dto.EndDate < dto.StartDate)
+            return ServiceResult<LeaveRequestDto>.ValidationError("End date cannot be before start date");
+
+        var employee = _db.Employees.FirstOrDefault(e => e.Id == dto.EmployeeId);
+        if (employee == null)
+            return ServiceResult<LeaveRequestDto>.NotFound("Employee not found");
+
+        var days = (dto.EndDate - dto.StartDate).Days + 1;
+
+        // How many vacation days has the employee already used or reserved this year?
+        // Approved and pending requests both count; only the year of the new request's start date.
+        var used = _db.LeaveRequests
+            .Where(r => r.EmployeeId == dto.EmployeeId
+                        && r.Type == LeaveType.Vacation
+                        && (r.Status == LeaveStatus.Approved || r.Status == LeaveStatus.Pending)
+                        && r.StartDate.Year == dto.StartDate.Year)
+            .Sum(r => r.Days);
+
+        // Make sure the request does not exceed the quota.
+        if (dto.Type == LeaveType.Vacation && used + days > employee.AnnualQuota)
+            return ServiceResult<LeaveRequestDto>.ValidationError("Not enough vacation balance");
+
+        var request = new LeaveRequest
+        {
+            EmployeeId = dto.EmployeeId,
+            Type = dto.Type,
+            StartDate = dto.StartDate,
+            EndDate = dto.EndDate,
+            Days = days,
+            Status = LeaveStatus.Pending
+        };
+
+        _db.LeaveRequests.Add(request);
+        _db.SaveChanges();
+
+        return ServiceResult<LeaveRequestDto>.Success(new LeaveRequestDto
+        {
+            Id = request.Id,
+            EmployeeId = request.EmployeeId,
+            Employee = new EmployeeSummaryDto { Id = employee.Id, Name = employee.Name },
+            Type = request.Type,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+            Status = request.Status,
+            Days = request.Days
+        });
+    }
+}

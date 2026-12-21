@@ -1,6 +1,5 @@
-using LeaveManagement.Api.Controllers;
 using LeaveManagement.Api.Models;
-using Microsoft.AspNetCore.Mvc;
+using LeaveManagement.Api.Services;
 using Xunit;
 
 namespace LeaveManagement.Tests;
@@ -23,10 +22,10 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         db.Employees.Add(emp);
         db.SaveChanges();
 
-        var controller = new LeaveRequestsController(db);
+        var service = new LeaveRequestService(db);
 
         // Act: request 3 days, well within the quota.
-        var result = controller.Create(new CreateLeaveRequestDto
+        var result = service.Create(new CreateLeaveRequestDto
         {
             EmployeeId = emp.Id,
             Type = LeaveType.Vacation,
@@ -35,12 +34,12 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
 
         // Assert
-        Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(ServiceResultStatus.Success, result.Status);
         Assert.Single(db.LeaveRequests);
     }
 
     [Fact]
-    public void Create_ExceedingRemainingQuota_ReturnsBadRequest()
+    public void Create_ExceedingRemainingQuota_ReturnsValidationError()
     {
         // Arrange: quota of 20 days, of which 18 are already approved (2 remaining).
         using var db = _database.NewDb();
@@ -59,10 +58,10 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
         db.SaveChanges();
 
-        var controller = new LeaveRequestsController(db);
+        var service = new LeaveRequestService(db);
 
         // Act: request 5 days, which exceeds the 2 remaining days.
-        var result = controller.Create(new CreateLeaveRequestDto
+        var result = service.Create(new CreateLeaveRequestDto
         {
             EmployeeId = emp.Id,
             Type = LeaveType.Vacation,
@@ -71,12 +70,12 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
 
         // Assert: rejected, and only the pre-existing request remains.
-        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(ServiceResultStatus.ValidationError, result.Status);
         Assert.Single(db.LeaveRequests);
     }
 
     [Fact]
-    public void Create_ExceedingQuotaWithPendingRequest_ReturnsBadRequest()
+    public void Create_ExceedingQuotaWithPendingRequest_ReturnsValidationError()
     {
         // Arrange: quota of 20 days, of which 18 are reserved by a PENDING request.
         using var db = _database.NewDb();
@@ -95,10 +94,10 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
         db.SaveChanges();
 
-        var controller = new LeaveRequestsController(db);
+        var service = new LeaveRequestService(db);
 
         // Act: request 5 days, which exceeds the 2 remaining days.
-        var result = controller.Create(new CreateLeaveRequestDto
+        var result = service.Create(new CreateLeaveRequestDto
         {
             EmployeeId = emp.Id,
             Type = LeaveType.Vacation,
@@ -107,7 +106,7 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
 
         // Assert: pending days count toward the quota, so the request is rejected.
-        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(ServiceResultStatus.ValidationError, result.Status);
         Assert.Single(db.LeaveRequests);
     }
 
@@ -131,10 +130,10 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
         db.SaveChanges();
 
-        var controller = new LeaveRequestsController(db);
+        var service = new LeaveRequestService(db);
 
         // Act: request 5 days in 2026; last year's days must not count.
-        var result = controller.Create(new CreateLeaveRequestDto
+        var result = service.Create(new CreateLeaveRequestDto
         {
             EmployeeId = emp.Id,
             Type = LeaveType.Vacation,
@@ -143,7 +142,85 @@ public class LeaveRequestsTests : IClassFixture<TestDatabase>
         });
 
         // Assert: accepted and saved alongside the previous-year request.
-        Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(ServiceResultStatus.Success, result.Status);
         Assert.Equal(2, db.LeaveRequests.Count());
+    }
+
+    [Fact]
+    public void Create_Success_ReturnsDtoWithEmployeeAndPendingStatus()
+    {
+        using var db = _database.NewDb();
+        var emp = new Employee { Name = "Test Emp", AnnualQuota = 20 };
+        db.Employees.Add(emp);
+        db.SaveChanges();
+
+        var result = new LeaveRequestService(db).Create(new CreateLeaveRequestDto
+        {
+            EmployeeId = emp.Id,
+            Type = LeaveType.Vacation,
+            StartDate = new DateTime(2026, 3, 1),
+            EndDate = new DateTime(2026, 3, 3)
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(3, result.Value!.Days);
+        Assert.Equal(LeaveStatus.Pending, result.Value.Status);
+        Assert.Equal("Test Emp", result.Value.Employee!.Name);
+    }
+
+    [Fact]
+    public void Create_UnknownEmployee_ReturnsNotFound()
+    {
+        using var db = _database.NewDb();
+
+        var result = new LeaveRequestService(db).Create(new CreateLeaveRequestDto
+        {
+            EmployeeId = 999,
+            Type = LeaveType.Vacation,
+            StartDate = new DateTime(2026, 3, 1),
+            EndDate = new DateTime(2026, 3, 3)
+        });
+
+        Assert.Equal(ServiceResultStatus.NotFound, result.Status);
+        Assert.Empty(db.LeaveRequests);
+    }
+
+    [Fact]
+    public void Create_EndDateBeforeStartDate_ReturnsValidationError()
+    {
+        using var db = _database.NewDb();
+        var emp = new Employee { Name = "Test Emp", AnnualQuota = 20 };
+        db.Employees.Add(emp);
+        db.SaveChanges();
+
+        var result = new LeaveRequestService(db).Create(new CreateLeaveRequestDto
+        {
+            EmployeeId = emp.Id,
+            Type = LeaveType.Vacation,
+            StartDate = new DateTime(2026, 3, 5),
+            EndDate = new DateTime(2026, 3, 1)
+        });
+
+        Assert.Equal(ServiceResultStatus.ValidationError, result.Status);
+        Assert.Empty(db.LeaveRequests);
+    }
+
+    [Fact]
+    public void GetAll_ReturnsDtosWithEmployeeNameNewestFirst()
+    {
+        using var db = _database.NewDb();
+        var emp = new Employee { Name = "Test Emp", AnnualQuota = 20 };
+        db.Employees.Add(emp);
+        db.SaveChanges();
+        db.LeaveRequests.AddRange(
+            new LeaveRequest { EmployeeId = emp.Id, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 1), Days = 1 },
+            new LeaveRequest { EmployeeId = emp.Id, StartDate = new DateTime(2026, 6, 1), EndDate = new DateTime(2026, 6, 1), Days = 1 });
+        db.SaveChanges();
+
+        var all = new LeaveRequestService(db).GetAll();
+
+        Assert.Equal(2, all.Count);
+        Assert.Equal(new DateTime(2026, 6, 1), all[0].StartDate);
+        Assert.All(all, r => Assert.Equal("Test Emp", r.Employee!.Name));
     }
 }
