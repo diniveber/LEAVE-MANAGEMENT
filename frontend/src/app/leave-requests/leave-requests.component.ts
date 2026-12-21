@@ -1,9 +1,22 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
-// NOTE: This component was written quickly for a POC.
-// It talks to the API directly, manages state by hand and uses `any` everywhere.
+import { LeaveRequestService } from './leave-request.service';
+import { LeaveRequest, LeaveStatus, LeaveType } from '../models/leave-request.model';
+
+const TYPE_LABELS: Record<LeaveType, string> = {
+  [LeaveType.Vacation]: 'Vacation',
+  [LeaveType.Sick]: 'Sick',
+  [LeaveType.Unpaid]: 'Unpaid'
+};
+
+const STATUS_LABELS: Record<LeaveStatus, string> = {
+  [LeaveStatus.Pending]: 'Pending',
+  [LeaveStatus.Approved]: 'Approved',
+  [LeaveStatus.Rejected]: 'Rejected'
+};
+
 @Component({
   selector: 'app-leave-requests',
   standalone: true,
@@ -12,43 +25,47 @@ import { HttpClient } from '@angular/common/http';
   styleUrls: ['./leave-requests.component.css']
 })
 export class LeaveRequestsComponent implements OnInit {
-  requests: any[] = [];
-  loading = false;
+  private readonly service = inject(LeaveRequestService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  private apiUrl = 'http://localhost:5080/api/leave-requests';
+  readonly requests = signal<LeaveRequest[]>([]);
+  readonly loading = signal(false);
 
-  constructor(private http: HttpClient) {}
+  // Exposed so the template can compare against the enum instead of a magic number.
+  protected readonly LeaveStatus = LeaveStatus;
 
   ngOnInit(): void {
     this.load();
   }
 
   load(): void {
-    this.loading = true;
-    this.http.get<any>(this.apiUrl).subscribe((data) => {
-      this.requests = data;
-      this.loading = false;
-    });
+    this.loading.set(true);
+    this.service
+      .getAll()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((data) => {
+        this.requests.set(data);
+        this.loading.set(false);
+      });
   }
 
   // Wired up by the candidate as part of the assignment.
   approve(id: number): void {
     // TODO (candidate): call POST /api/leave-requests/{id}/approve
     // and handle loading / error / success without a generic alert.
-    this.http.post<any>(this.apiUrl + '/' + id + '/approve', {}).subscribe(() => {
-      this.load();
-    });
+    this.service
+      .approve(id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.load();
+      });
   }
 
-  typeLabel(type: number): string {
-    if (type == 0) return 'Vacation';
-    if (type == 1) return 'Sick';
-    return 'Unpaid';
+  typeLabel(type: LeaveType): string {
+    return TYPE_LABELS[type];
   }
 
-  statusLabel(status: number): string {
-    if (status == 0) return 'Pending';
-    if (status == 1) return 'Approved';
-    return 'Rejected';
+  statusLabel(status: LeaveStatus): string {
+    return STATUS_LABELS[status];
   }
 }
