@@ -1,6 +1,7 @@
 using LeaveManagement.Api.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -33,9 +34,10 @@ public sealed class TestDatabase : IAsyncLifetime
     }
 
     // Gives each test its own empty database.
-    public LeaveDbContext NewDb()
+    public LeaveDbContext NewDb(params IInterceptor[] interceptors)
     {
         var options = new DbContextOptionsBuilder<LeaveDbContext>();
+        if (interceptors.Length > 0) options.AddInterceptors(interceptors);
 
         if (UseSqlite)
         {

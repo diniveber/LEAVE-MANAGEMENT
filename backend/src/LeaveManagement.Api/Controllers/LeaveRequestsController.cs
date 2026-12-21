@@ -43,4 +43,19 @@ public class LeaveRequestsController : ControllerBase
             _ => BadRequest(result.Error)
         };
     }
+
+    // POST /api/leave-requests/{id}/approve
+    [HttpPost("{id:int}/approve")]
+    public async Task<IActionResult> Approve(int id)
+    {
+        var result = await _service.ApproveAsync(id);
+
+        return result.Status switch
+        {
+            ServiceResultStatus.Success => Ok(result.Value),
+            ServiceResultStatus.NotFound => NotFound(result.Error),
+            ServiceResultStatus.Conflict => Conflict(result.Error),
+            _ => BadRequest(result.Error)
+        };
+    }
 }

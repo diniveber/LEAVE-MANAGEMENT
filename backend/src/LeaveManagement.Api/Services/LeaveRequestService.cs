@@ -9,6 +9,7 @@ public interface ILeaveRequestService
     List<LeaveRequestDto> GetAll();
     List<LeaveRequestDto> Search(string? name);
     ServiceResult<LeaveRequestDto> Create(CreateLeaveRequestDto dto);
+    Task<ServiceResult<LeaveRequestDto>> ApproveAsync(int id);
 }
 
 public class LeaveRequestService : ILeaveRequestService
@@ -103,6 +104,64 @@ public class LeaveRequestService : ILeaveRequestService
             Id = request.Id,
             EmployeeId = request.EmployeeId,
             Employee = new EmployeeSummaryDto { Id = employee.Id, Name = employee.Name },
+            Type = request.Type,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+            Status = request.Status,
+            Days = request.Days
+        });
+    }
+
+    // Approves a pending request.
+    // NotFound if it doesn't exist, Conflict if it is not Pending (or someone else changed it first),
+    // ValidationError if approving would exceed the employee's yearly vacation quota.
+    public async Task<ServiceResult<LeaveRequestDto>> ApproveAsync(int id)
+    {
+        // AsNoTracking: ExecuteUpdateAsync bypasses the change tracker, so never keep a stale copy around.
+        var request = await _db.LeaveRequests
+            .AsNoTracking()
+            .Include(r => r.Employee)
+            .FirstOrDefaultAsync(r => r.Id == id);
+        if (request == null)
+            return ServiceResult<LeaveRequestDto>.NotFound("Leave request not found");
+
+        if (request.Status != LeaveStatus.Pending)
+            return ServiceResult<LeaveRequestDto>.Conflict($"Leave request is already {request.Status}");
+
+        // Re-check the quota. Pending requests already count toward the quota at creation, so
+        // approving one can't normally push the total over. This only matters if the employee's
+        // quota was lowered after the request was created.
+        // Only already-approved days count here; this request's own days are added explicitly.
+        if (request.Type == LeaveType.Vacation && request.Employee != null)
+        {
+            var approved = await _db.LeaveRequests
+                .Where(r => r.EmployeeId == request.EmployeeId
+                            && r.Id != request.Id
+                            && r.Type == LeaveType.Vacation
+                            && r.Status == LeaveStatus.Approved
+                            && r.StartDate.Year == request.StartDate.Year)
+                .SumAsync(r => r.Days);
+
+            if (approved + request.Days > request.Employee.AnnualQuota)
+                return ServiceResult<LeaveRequestDto>.ValidationError("Not enough vacation balance");
+        }
+
+        // Atomic compare-and-set: only one concurrent caller can flip Pending -> Approved.
+        var updated = await _db.LeaveRequests
+            .Where(r => r.Id == id && r.Status == LeaveStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, LeaveStatus.Approved));
+
+        if (updated == 0)
+            return ServiceResult<LeaveRequestDto>.Conflict("Leave request was changed by someone else");
+
+        request.Status = LeaveStatus.Approved;
+        return ServiceResult<LeaveRequestDto>.Success(new LeaveRequestDto
+        {
+            Id = request.Id,
+            EmployeeId = request.EmployeeId,
+            Employee = request.Employee == null
+                ? null
+                : new EmployeeSummaryDto { Id = request.Employee.Id, Name = request.Employee.Name },
             Type = request.Type,
             StartDate = request.StartDate,
             EndDate = request.EndDate,
