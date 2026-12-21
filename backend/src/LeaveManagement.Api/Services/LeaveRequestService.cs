@@ -1,5 +1,6 @@
 using LeaveManagement.Api.Data;
 using LeaveManagement.Api.Models;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 
 namespace LeaveManagement.Api.Services;
@@ -42,23 +43,29 @@ public class LeaveRequestService : ILeaveRequestService
         return ProjectToDtos(query);
     }
 
+    // The one place that maps a LeaveRequest to its DTO. Kept as an expression so EF can translate it
+    // to SQL for queries; the compiled ToDto reuses the very same mapping for in-memory entities.
+    private static readonly Expression<Func<LeaveRequest, LeaveRequestDto>> ToDtoExpression = r => new LeaveRequestDto
+    {
+        Id = r.Id,
+        EmployeeId = r.EmployeeId,
+        Employee = r.Employee == null
+            ? null
+            : new EmployeeSummaryDto { Id = r.Employee.Id, Name = r.Employee.Name },
+        Type = r.Type,
+        StartDate = r.StartDate,
+        EndDate = r.EndDate,
+        Status = r.Status,
+        Days = r.Days
+    };
+
+    private static readonly Func<LeaveRequest, LeaveRequestDto> ToDto = ToDtoExpression.Compile();
+
     private static List<LeaveRequestDto> ProjectToDtos(IQueryable<LeaveRequest> query)
     {
         return query
             .OrderByDescending(r => r.StartDate)
-            .Select(r => new LeaveRequestDto
-            {
-                Id = r.Id,
-                EmployeeId = r.EmployeeId,
-                Employee = r.Employee == null
-                    ? null
-                    : new EmployeeSummaryDto { Id = r.Employee.Id, Name = r.Employee.Name },
-                Type = r.Type,
-                StartDate = r.StartDate,
-                EndDate = r.EndDate,
-                Status = r.Status,
-                Days = r.Days
-            })
+            .Select(ToDtoExpression)
             .ToList();
     }
 
@@ -93,23 +100,14 @@ public class LeaveRequestService : ILeaveRequestService
             StartDate = dto.StartDate,
             EndDate = dto.EndDate,
             Days = days,
-            Status = LeaveStatus.Pending
+            Status = LeaveStatus.Pending,
+            Employee = employee
         };
 
         _db.LeaveRequests.Add(request);
         _db.SaveChanges();
 
-        return ServiceResult<LeaveRequestDto>.Success(new LeaveRequestDto
-        {
-            Id = request.Id,
-            EmployeeId = request.EmployeeId,
-            Employee = new EmployeeSummaryDto { Id = employee.Id, Name = employee.Name },
-            Type = request.Type,
-            StartDate = request.StartDate,
-            EndDate = request.EndDate,
-            Status = request.Status,
-            Days = request.Days
-        });
+        return ServiceResult<LeaveRequestDto>.Success(ToDto(request));
     }
 
     // Approves a pending request.
@@ -155,18 +153,6 @@ public class LeaveRequestService : ILeaveRequestService
             return ServiceResult<LeaveRequestDto>.Conflict("Leave request was changed by someone else");
 
         request.Status = LeaveStatus.Approved;
-        return ServiceResult<LeaveRequestDto>.Success(new LeaveRequestDto
-        {
-            Id = request.Id,
-            EmployeeId = request.EmployeeId,
-            Employee = request.Employee == null
-                ? null
-                : new EmployeeSummaryDto { Id = request.Employee.Id, Name = request.Employee.Name },
-            Type = request.Type,
-            StartDate = request.StartDate,
-            EndDate = request.EndDate,
-            Status = request.Status,
-            Days = request.Days
-        });
+        return ServiceResult<LeaveRequestDto>.Success(ToDto(request));
     }
 }
